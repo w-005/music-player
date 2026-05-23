@@ -1,0 +1,65 @@
+services:
+  # --- Redis (message broker for Celery) ---
+  redis:
+    image: redis:7-alpine
+    container_name: music-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  # --- Django development server ---
+  web:
+    build:
+      context: .
+      args:
+        HTTP_PROXY: "${HTTP_PROXY:-http://http.docker.internal:3128}"
+        HTTPS_PROXY: "${HTTPS_PROXY:-http://http.docker.internal:3128}"
+    container_name: music-web
+    command: web
+    ports:
+      - "8000:8000"
+    volumes:
+      - .:/app
+      - music-media:/app/media
+    environment:
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - DJANGO_DEBUG=True
+      - PYTHONUNBUFFERED=1
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # --- Celery worker (asynchronous metadata extraction) ---
+  worker:
+    build:
+      context: .
+      args:
+        HTTP_PROXY: "${HTTP_PROXY:-http://http.docker.internal:3128}"
+        HTTPS_PROXY: "${HTTPS_PROXY:-http://http.docker.internal:3128}"
+    container_name: music-worker
+    command: worker
+    volumes:
+      - .:/app
+      - music-media:/app/media
+    environment:
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - DJANGO_DEBUG=False
+      - PYTHONUNBUFFERED=1
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  redis-data:
+  music-media:
